@@ -1,0 +1,200 @@
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import mplfinance as mpf
+
+# Load Historical Data (Replace 'data.csv' with your file)
+btc = pd.read_csv("BTCUSDT_1H.csv")
+sol = pd.read_csv("SOLUSDT_1H.csv")
+
+btc['Open_time'] = pd.to_datetime(btc['Open_time'])
+sol['Open_time'] = pd.to_datetime(sol['Open_time'])
+
+btc = btc[['Open_time', 'Close']]
+sol = sol[['Open_time', 'Close']]
+
+btc.rename(columns={'Close': 'BTC_Close'}, inplace=True)
+sol.rename(columns={'Close': 'SOL_Close'}, inplace=True)
+
+df = pd.merge(btc, sol, on='Open_time')
+
+# Parameters
+usdt_balence = 80
+btcL_balence = 0
+btcS_balence = 0
+solL_balence = 0
+solS_balence = 0
+
+pnl = 0
+trade_amount = 32
+trade = "None"
+
+# Functions to ema 25 and 200
+def find_ema25_ema200(df):
+    df['BTC_EMA25'] = df['BTC_Close'].ewm(span=25).mean()
+    df['BTC_EMA200'] = df['BTC_Close'].ewm(span=200).mean()
+    df['SOL_EMA25'] = df['SOL_Close'].ewm(span=25).mean()
+    df['SOL_EMA200'] = df['SOL_Close'].ewm(span=200).mean()
+    
+    return df
+
+def find_firts_signal(df):
+
+    signal = "None"
+    trade = "None"
+
+    for i in range(1, len(df)):
+        BTC_currentEMA25 = df['BTC_EMA25'].iloc[i]
+        BTC_currentEMA200 = df['BTC_EMA200'].iloc[i]
+
+        BTC_prevEMA25 = df['BTC_EMA25'].iloc[i-1]
+        BTC_prevEMA200 = df['BTC_EMA200'].iloc[i-1]
+        
+        SOL_currentEMA25 = df['SOL_EMA25'].iloc[i]
+        SOL_currentEMA200 = df['SOL_EMA200'].iloc[i]
+
+        SOL_prevEMA25 = df['SOL_EMA25'].iloc[i-1]
+        SOL_prevEMA200 = df['SOL_EMA200'].iloc[i-1]
+      
+
+        if BTC_prevEMA25 < BTC_prevEMA200 and BTC_currentEMA25 > BTC_currentEMA200:
+            signal = "Bullish"
+            trade = "BTCLSOLS"
+            
+        if SOL_prevEMA25 > SOL_prevEMA200 and SOL_currentEMA25 < SOL_currentEMA200:
+            signal = "Bearish"
+            trade = "BTCSSOLL"
+ 
+    return signal, trade
+    
+df = find_ema25_ema200(df)    
+    
+signal, trade = find_firts_signal(df)
+
+print(signal, trade)           
+            
+# Function ema crossover
+def detect_EC(df):
+
+    global trade
+    global trade_amount
+    global btc_balence
+    global sol_balence
+    global usdt_balence
+    global pnl
+    global signal
+    
+    trades = []
+
+    for i in range(1, len(df)):
+        
+        if trade_amount < 6:
+            break
+             
+        BTC_currentEMA25 = df['BTC_EMA25'].iloc[i]
+        BTC_currentEMA200 = df['BTC_EMA200'].iloc[i]
+
+        BTC_prevEMA25 = df['BTC_EMA25'].iloc[i-1]
+        BTC_prevEMA200 = df['BTC_EMA200'].iloc[i-1]
+        
+        SOL_currentEMA25 = df['SOL_EMA25'].iloc[i]
+        SOL_currentEMA200 = df['SOL_EMA200'].iloc[i]
+
+        SOL_prevEMA25 = df['SOL_EMA25'].iloc[i-1]
+        SOL_prevEMA200 = df['SOL_EMA200'].iloc[i-1]
+      
+
+        if BTC_prevEMA25 < BTC_prevEMA200 and BTC_currentEMA25 > BTC_currentEMA200 and trade == "BTCLSOLS_OPEN":
+            signal = "Bullish"
+
+        elif SOL_prevEMA25 > SOL_prevEMA200 and SOL_currentEMA25 < SOL_currentEMA200 and trade == "BTCSSOLL_OPEN":
+            signal = "Bearish"
+            
+        # close trade
+        if signal == "Bullish" and trade == "BTCLSOLS_OPEN":
+            btc_pnl = btc_balence * (df['BTC_Close'].iloc[i] - btc_entry_price)
+            sol_pnl = sol_balence * (sol_entry_price - df['SOL_Close'].iloc[i])
+            pnl += (btc_pnl + sol_pnl)
+            usdt_balence += (btc_balence * df['BTC_Close'].iloc[i]) + (sol_balence * (sol_entry_price + (sol_entry_price - df['SOL_Close'].iloc[i])))
+            trade = "BTCLSOLS"
+            trade_amount = (usdt_balence * 0.4)
+            print(f"USDT_BALENCE: {usdt_balence:.2f} | pnl {pnl:.2f}| btc long Trade exit at {df['BTC_Close'].iloc[i]} | sol short Trade exit at {df['SOL_Close'].iloc[i]}")         
+
+        # if trade is bullish long on sol short on btc
+        if signal == "Bullish" and trade == "BTCLSOLS":
+            btc_entry_price = df['BTC_Close'].iloc[i]
+            btc_short = "yes"
+            btc_long = "no"
+            sol_entry_price = df['SOL_Close'].iloc[i]
+            sol_short = "no"
+            sol_long = "yes"
+            trade = "BTCSSOLL_OPEN"
+            btc_balence = (trade_amount / btc_entry_price)
+            sol_balence = (trade_amount / sol_entry_price)
+            usdt_balence -= (btc_balence * btc_entry_price) + (sol_balence * sol_entry_price)
+            signal = "None"
+            print(f"btc Short Trade Entered at {df['BTC_Close'].iloc[i]} | sol long Trade Entered at {df['SOL_Close'].iloc[i]}")
+                
+            trades.append({
+                'type': 'BTCSSOLL',
+                'btc_entry_price': btc_entry_price,
+                'btc_short': btc_short,
+                'btc_long': btc_long,
+                'sol_entry_price': sol_entry_price,
+                'sol_short': sol_short,
+                'sol_long': sol_long,
+                'trade': trade,
+                'btc_balence': btcS_balence,
+                'sol_balence': solL_balence,
+                'timestamp': df['Open_time'].iloc[i]
+            })
+            
+        # close trade
+        if signal == "Bearish" and trade == "BTCSSOLL_OPEN":
+            btc_pnl = btc_balence * (btc_entry_price - df['BTC_Close'].iloc[i])
+            sol_pnl = sol_balence * (df['SOL_Close'].iloc[i] - sol_entry_price)
+            pnl += (btc_pnl + sol_pnl)
+            usdt_balence += (btc_balence * (btc_entry_price + (btc_entry_price - df['BTC_Close'].iloc[i]))) + (sol_balence * df['SOL_Close'].iloc[i])
+            trade = "BTCSSOLL"
+            trade_amount = (usdt_balence * 0.4)
+            print(f"USDT_BALENCE: {usdt_balence:.2f} | btc Short Trade exit at {df['BTC_Close'].iloc[i]} | sol long Trade exit at {df['SOL_Close'].iloc[i]}")
+            
+         # if signal is bearish long on btc short on sol
+        if signal == "Bearish" and trade == "BTCSSOLL":
+            btc_entry_price = df['BTC_Close'].iloc[i]
+            btc_short = "no"
+            btc_long = "yes"
+            sol_entry_price = df['SOL_Close'].iloc[i]
+            sol_short = "yes"
+            sol_long = "no"
+            trade = "BTCLSOLS_OPEN"
+            btc_balence = (trade_amount / btc_entry_price)
+            sol_balence = (trade_amount / sol_entry_price)
+            usdt_balence -= (btc_balence * btc_entry_price) + (sol_balence * sol_entry_price)
+            signal = "None"
+            print(f"btc long Trade Entered at {df['BTC_Close'].iloc[i]} | sol short Trade Entered at {df['SOL_Close'].iloc[i]}")
+                
+            trades.append({
+                'type': 'BTCLSOLS',
+                'btc_entry_price': btc_entry_price,
+                'btc_short': btc_short,
+                'btc_long': btc_long,
+                'sol_entry_price': sol_entry_price,
+                'sol_short': sol_short,
+                'sol_long': sol_long,
+                'trade': trade,
+                'btc_balence': btcS_balence,
+                'sol_balence': solL_balence,
+                'timestamp': df['Open_time'].iloc[i]
+            })
+            
+    return trades
+    
+df = find_ema25_ema200(df)   
+
+trades = detect_EC(df)
+
+print(f"Total signals: {len(trades)}")
+print(f"USDT_BALENCE: {usdt_balence:.2f}")
+
+
